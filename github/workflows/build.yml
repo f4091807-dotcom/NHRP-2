@@ -1,0 +1,53 @@
+name: Build NHRP APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Godot and templates
+        run: |
+          V=4.7.2
+          B=https://github.com/godotengine/godot-builds/releases/download/$V-stable
+          wget -q $B/Godot_v$V-stable_linux.x86_64.zip
+          wget -q $B/Godot_v$V-stable_export_templates.tpz
+          unzip -q Godot_v$V-stable_linux.x86_64.zip
+          sudo mv Godot_v$V-stable_linux.x86_64 /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates/$V.stable t
+          unzip -q Godot_v$V-stable_export_templates.tpz -d t
+          mv t/templates/* ~/.local/share/godot/export_templates/$V.stable/
+      - name: Android SDK parts
+        run: |
+          SDK=/usr/local/lib/android/sdk
+          yes | $SDK/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          for p in "platform-tools" "platforms;android-36" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.1" "build-tools;36.0.0"; do
+            $SDK/cmdline-tools/latest/bin/sdkmanager "$p" || true
+          done
+      - name: Prepare project
+        run: |
+          unzip -q "$(ls | grep -i "^project.zip$" | head -1)" -d work
+          P=$(dirname "$(find work -name project.godot | head -1)")
+          echo "P=$P" >> $GITHUB_ENV
+          if [ -f "$P/nhrp.keystore" ]; then cp "$P/nhrp.keystore" $HOME/debug.keystore; else keytool -genkeypair -keyalg RSA -keysize 2048 -alias androiddebugkey -keypass android -keystore $HOME/debug.keystore -storepass android -dname "CN=Android Debug,O=Android,C=US" -validity 9999; fi
+          test -f "$P/export_presets.cfg"
+          mkdir -p ~/.config/godot
+          for N in editor_settings-4.tres editor_settings-4.7.tres; do
+            printf '[gd_resource type="EditorSettings" format=3]\n[resource]\nexport/android/java_sdk_path = "%s"\nexport/android/android_sdk_path = "/usr/local/lib/android/sdk"\n' "$JAVA_HOME" > ~/.config/godot/$N
+          done
+      - name: Export APK
+        run: |
+          mkdir -p out
+          godot --headless --path "$P" --import || true
+          godot --headless --path "$P" --export-debug "Android" "$GITHUB_WORKSPACE/out/NHRP.apk"
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NHRP-apk
+          path: out/NHRP.apk
+          
